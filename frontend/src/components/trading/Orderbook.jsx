@@ -2,189 +2,350 @@ import { useEffect, useState, useCallback, useRef } from 'react'
 import api from '../../services/api'
 import { formatVolume } from '../../utils/format'
 
-export default function Orderbook({ symbol, currentPrice, onPriceSelect, isMock = true }) {
-  const [data, setData] = useState({ asks: [], bids: [], upper_limit: 0, lower_limit: 0 })
+const LOGO_TAB = '/logo-tab.png'
 
-  const scrollRef        = useRef(null)
-  const midRef           = useRef(null)
-  const scrolledSymbol   = useRef(null)   // 마지막으로 스크롤 중앙정렬한 종목코드
+const ROW_H = 26
+const MID_H = 36
+const MAX_H = ROW_H * 5 + MID_H + ROW_H * 5
+
+export default function Orderbook({ symbol, currentPrice, onPriceSelect, isMock = true }) {
+  const [data, setData] = useState({ asks: [], bids: [] })
+  const [limits, setLimits] = useState({ upper: 0, lower: 0 })
+
+  const scrollRef = useRef(null)
+  const midRef = useRef(null)
+  const scrolledKey = useRef(null)
+  const reqIdRef = useRef(0)
+
+  useEffect(() => {
+    reqIdRef.current += 1
+    setData({ asks: [], bids: [] })
+    setLimits({ upper: 0, lower: 0 })
+    scrolledKey.current = null
+  }, [symbol])
 
   const load = useCallback(async () => {
     if (!symbol) return
+    const myReqId = ++reqIdRef.current
+
     try {
-      const res = await api.get(`/api/v1/market/orderbook?symbol=${symbol}&is_mock=${isMock}`)
-      setData(res.data)
+      const res = await api.get(
+        `/api/v1/market/orderbook?symbol=${symbol}&is_mock=${isMock}`
+      )
+
+      if (myReqId === reqIdRef.current) {
+        setData(res.data)
+      }
     } catch (e) {
-      console.error('호가 로드 실패:', e)
+      if (myReqId === reqIdRef.current) {
+        console.error('호가 로드 실패:', e)
+      }
     }
   }, [symbol, isMock])
 
-  useEffect(() => { load() }, [load, isMock])
+  useEffect(() => { load() }, [load])
 
   useEffect(() => {
     const id = setInterval(load, 5000)
     return () => clearInterval(id)
-  }, [load, isMock])
+  }, [load])
 
-  // 종목이 바뀌었거나 첫 로드일 때만 현재가 행을 중앙으로 스크롤
+  useEffect(() => {
+    if (!symbol) return
+
+    setLimits({ upper: 0, lower: 0 })
+
+    api.get(`/api/v1/market/info?symbol=${symbol}&is_mock=${isMock}`)
+      .then(res => setLimits({
+        upper: res.data?.upper_limit || 0,
+        lower: res.data?.lower_limit || 0,
+      }))
+      .catch(() => {})
+  }, [symbol, isMock])
+
   useEffect(() => {
     if (!data.asks?.length) return
-    if (scrolledSymbol.current === symbol) return  // 이미 이 종목으로 스크롤했으면 건너뜀
-    if (!scrollRef.current || !midRef.current) return
 
-    // rAF으로 DOM 레이아웃 완료 후 실행
-    requestAnimationFrame(() => {
-      if (!scrollRef.current || !midRef.current) return
-      const el  = scrollRef.current
+    const key = `${symbol}:${isMock}`
+    if (scrolledKey.current === key) return
+
+    const id = requestAnimationFrame(() => requestAnimationFrame(() => {
+      const el = scrollRef.current
       const mid = midRef.current
-      el.scrollTop = mid.offsetTop - el.clientHeight / 2 + mid.offsetHeight / 2
-      scrolledSymbol.current = symbol
-    })
-  }, [data, symbol])
+      if (!el || !mid) return
 
-  const asks  = data.asks  || []
-  const bids  = data.bids  || []
-  const upper = data.upper_limit || 0
-  const lower = data.lower_limit || 0
+      const elRect = el.getBoundingClientRect()
+      const midRect = mid.getBoundingClientRect()
 
+      el.scrollTop += midRect.top - elRect.top - (el.clientHeight - mid.offsetHeight) / 2
+      scrolledKey.current = key
+    }))
+
+    return () => cancelAnimationFrame(id)
+  }, [data, symbol, isMock])
+
+  const asks = data.asks || []
+  const bids = data.bids || []
+  const upper = limits.upper
+  const lower = limits.lower
   const maxVol = Math.max(...asks.map(a => a.volume), ...bids.map(b => b.volume), 1)
+
+  const totalAsk = asks.reduce((s, a) => s + a.volume, 0)
+  const totalBid = bids.reduce((s, b) => s + b.volume, 0)
+  const total = totalAsk + totalBid || 1
+  const askPct = Math.round(totalAsk / total * 100)
+  const bidPct = 100 - askPct
 
   const rowStyle = {
     display: 'grid',
-    gridTemplateColumns: '70px 1fr 46px',
+    gridTemplateColumns: '68px 1.4fr 30px',
     alignItems: 'center',
-    gap: 4,
+    gap: 10,
     padding: '4px 0',
     cursor: 'pointer',
     borderRadius: 3,
   }
 
   return (
-    <div style={{
-      background: 'var(--color-background-primary)',
-      borderRadius: 'var(--border-radius-md)',
-      padding: '10px 10px 6px',
-      border: '0.5px solid var(--color-border-tertiary)',
-      display: 'flex', flexDirection: 'column',
-      height: '100%', boxSizing: 'border-box',
-    }}>
-      {/* 헤더 */}
-      <div style={{ flexShrink: 0, fontSize: 12, fontWeight: 600, color: 'var(--color-text-secondary)', marginBottom: 6 }}>
-        호가창
-        {data.is_mock && <span style={{ marginLeft: 4, color: '#94a3b8', fontSize: 10 }}>mock</span>}
-      </div>
+    <div
+      className="card"
+      style={{
+        minWidth: 0,
+        height: '100%',
+        border: 'none',
+        boxShadow: 'none',
+        borderRadius: 0,
+        overflow: 'hidden',
+      }}
+    >
+      {/* 카드 상단 제목 바 */}
+      <div
+        className="card-header"
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          background: '#2f6f4f',
+          padding: '16px 14px',
+          margin: '-16px -16px 7px -16px',
+          borderBottom: 'none',
+        }}
+      >
+        <span
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 7,
+            color: '#ffffff',
+            fontWeight: 700,
+            fontSize: 15,
+          }}
+        >
+          <img
+            src={LOGO_TAB}
+            alt="Ju-Dy"
+            style={{
+              width: 22,
+              height: 22,
+              objectFit: 'contain',
+            }}
+          />
+          호가창
+        </span>
 
-      {/* 컬럼 레이블 */}
-      <div style={{
-        flexShrink: 0,
-        display: 'grid', gridTemplateColumns: '70px 1fr 46px',
-        gap: 4, paddingBottom: 4,
-        borderBottom: '0.5px solid var(--color-border-tertiary)',
-        marginBottom: 2,
-      }}>
-        <span style={{ fontSize: 10, color: 'var(--color-text-secondary)', textAlign: 'right' }}>호가</span>
-        <span style={{ fontSize: 10, color: 'var(--color-text-secondary)', textAlign: 'center' }}>잔량</span>
-        <span style={{ fontSize: 10, color: 'var(--color-text-secondary)', textAlign: 'right' }}>수량</span>
-      </div>
-
-      {/* 스크롤 영역: 상한가 → 매도10~1 → 현재가 → 매수1~10 → 하한가
-          flex:1 로 카드 전체 채움, overflowY:auto 로 스크롤 활성화 */}
-      <div ref={scrollRef} style={{ flex: 1, overflowY: 'auto', minHeight: 0 }}>
-
-        {/* 상한가 */}
-        {upper > 0 && (
-          <div style={{
-            display: 'grid', gridTemplateColumns: '70px 1fr',
-            alignItems: 'center', gap: 4,
-            padding: '5px 0', marginBottom: 2,
-            background: 'rgba(239,68,68,0.10)', borderRadius: 4,
-          }}>
-            <span style={{ fontSize: 13, fontWeight: 700, color: '#ef4444', textAlign: 'right' }}>
-              {upper.toLocaleString()}
-            </span>
-            <span style={{ fontSize: 10, color: '#ef4444', paddingLeft: 6, fontWeight: 600 }}>상한가</span>
-          </div>
-        )}
-
-        {/* 매도 호가: ask10(맨위) → ask1(현재가 직전) */}
-        {[...asks].reverse().map((ask, i) => (
-          <div
-            key={`ask-${i}`}
-            style={rowStyle}
-            onClick={() => onPriceSelect?.(ask.price)}
-            onMouseEnter={e => e.currentTarget.style.background = 'rgba(239,68,68,0.07)'}
-            onMouseLeave={e => e.currentTarget.style.background = 'transparent'}
+        {data.is_mock && (
+          <span
+            style={{
+              background: '#ffffff',
+              color: '#2f6f4f',
+              fontWeight: 600,
+              fontSize: 11,
+              padding: '4px 10px',
+              border: '1px solid rgba(255, 255, 255, 0.45)',
+            }}
           >
-            <span style={{ fontSize: 13, fontWeight: 500, color: '#ef4444', textAlign: 'right' }}>
-              {ask.price.toLocaleString()}
-            </span>
-            <div style={{ position: 'relative', height: 13, background: 'rgba(239,68,68,0.08)', borderRadius: 2 }}>
-              <div style={{
-                position: 'absolute', right: 0, top: 0, height: '100%',
-                width: `${Math.round((ask.volume / maxVol) * 100)}%`,
-                background: 'rgba(239,68,68,0.30)', borderRadius: 2,
-              }} />
-            </div>
-            <span style={{ fontSize: 11, color: 'var(--color-text-secondary)', textAlign: 'right' }}>
-              {formatVolume(ask.volume)}
-            </span>
-          </div>
-        ))}
+            mock
+          </span>
+        )}
+      </div>
 
-        {/* 현재가 중앙 구분선 */}
-        <div ref={midRef} style={{
-          textAlign: 'center', padding: '6px 0', margin: '3px 0',
-          borderTop: '1px solid var(--color-border-tertiary)',
-          borderBottom: '1px solid var(--color-border-tertiary)',
-          fontSize: 14, fontWeight: 700, color: '#0F6E56',
-          background: 'rgba(15,110,86,0.05)', borderRadius: 2,
-        }}>
-          {currentPrice ? currentPrice.toLocaleString() : '-'}
+      {/* 카드 내용 영역 */}
+      <div style={{ fontSize: 12, color: 'var(--color-text-primary)' }}>
+        {/* 컬럼 레이블 */}
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: '70px 1fr 46px',
+            gap: 4,
+            paddingBottom: 4,
+            marginBottom: 10,
+            fontWeight: 500,
+          }}
+        >
+          <span style={{ fontSize: 13, color: 'var(--color-text-secondary)', textAlign: 'left', paddingLeft: 25, }}>호가</span>
+          <span style={{ fontSize: 13, color: 'var(--color-text-secondary)', textAlign: 'center' }}>잔량</span>
+          <span style={{ fontSize: 13, color: 'var(--color-text-secondary)', textAlign: 'right',paddingRight: 9 }}>수량</span>
         </div>
 
-        {/* 매수 호가: bid1(현재가 직후) → bid10(맨아래) */}
-        {bids.map((bid, i) => (
-          <div
-            key={`bid-${i}`}
-            style={rowStyle}
-            onClick={() => onPriceSelect?.(bid.price)}
-            onMouseEnter={e => e.currentTarget.style.background = 'rgba(59,130,246,0.07)'}
-            onMouseLeave={e => e.currentTarget.style.background = 'transparent'}
-          >
-            <span style={{ fontSize: 13, fontWeight: 500, color: '#3b82f6', textAlign: 'right' }}>
-              {bid.price.toLocaleString()}
-            </span>
-            <div style={{ position: 'relative', height: 13, background: 'rgba(59,130,246,0.08)', borderRadius: 2 }}>
-              <div style={{
-                position: 'absolute', left: 0, top: 0, height: '100%',
-                width: `${Math.round((bid.volume / maxVol) * 100)}%`,
-                background: 'rgba(59,130,246,0.30)', borderRadius: 2,
-              }} />
+        <div
+          ref={scrollRef}
+          tabIndex={0}
+          className="orderbook-scroll-hide"
+          style={{
+            maxHeight: MAX_H,
+            overflowY: 'auto',
+            outline: 'none',
+            scrollbarWidth: 'none',
+            msOverflowStyle: 'none',
+          }}
+        >
+          {upper > 0 && (
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: '70px 1fr',
+                alignItems: 'center',
+                gap: 4,
+                padding: '5px 0',
+                marginBottom: 2,
+                background: 'rgba(239,68,68,0.12)',
+                borderRadius: 4,
+              }}
+            >
+              <span style={{ fontSize: 13, fontWeight: 700, color: '#ef4444', textAlign: 'right' }}>
+                {upper.toLocaleString()}
+              </span>
+              <span style={{ fontSize: 10, color: '#ef4444', paddingLeft: 6, fontWeight: 700 }}>상한가</span>
             </div>
-            <span style={{ fontSize: 11, color: 'var(--color-text-secondary)', textAlign: 'right' }}>
-              {formatVolume(bid.volume)}
-            </span>
-          </div>
-        ))}
+          )}
 
-        {/* 하한가 */}
-        {lower > 0 && (
-          <div style={{
-            display: 'grid', gridTemplateColumns: '70px 1fr',
-            alignItems: 'center', gap: 4,
-            padding: '5px 0', marginTop: 2,
-            background: 'rgba(59,130,246,0.10)', borderRadius: 4,
-          }}>
-            <span style={{ fontSize: 13, fontWeight: 700, color: '#3b82f6', textAlign: 'right' }}>
-              {lower.toLocaleString()}
-            </span>
-            <span style={{ fontSize: 10, color: '#3b82f6', paddingLeft: 6, fontWeight: 600 }}>하한가</span>
+          {[...asks].reverse().map((ask, i) => (
+            <div
+              key={`ask-${i}`}
+              style={rowStyle}
+              onClick={() => onPriceSelect?.(ask.price)}
+              onMouseEnter={e => e.currentTarget.style.background = 'rgba(239,68,68,0.07)'}
+              onMouseLeave={e => e.currentTarget.style.background = 'transparent'}
+            >
+              <span style={{ fontSize: 13, fontWeight: 500, color: '#ef4444', textAlign: 'right' }}>
+                {ask.price.toLocaleString()}
+              </span>
+
+              <div style={{ position: 'relative', height: 13, background: 'rgba(239,68,68,0.08)', borderRadius: 2 }}>
+                <div
+                  style={{
+                    position: 'absolute',
+                    right: 0,
+                    top: 0,
+                    height: '100%',
+                    width: `${Math.round((ask.volume / maxVol) * 100)}%`,
+                    background: 'rgba(239,68,68,0.32)',
+                    borderRadius: 2,
+                  }}
+                />
+              </div>
+
+              <span style={{ fontSize: 11, color: 'var(--color-text-secondary)', textAlign: 'right', paddingRight: 12 }}>
+                {formatVolume(ask.volume)}
+              </span>
+            </div>
+          ))}
+
+          <div
+            ref={midRef}
+            style={{
+              textAlign: 'center',
+              padding: '6px 0',
+              margin: '3px 0',
+              borderTop: '1px solid var(--color-border-tertiary)',
+              borderBottom: '1px solid var(--color-border-tertiary)',
+              fontSize: 14,
+              fontWeight: 700,
+              color: '#0F6E56',
+              background: 'rgba(15,110,86,0.05)',
+              borderRadius: 2,
+            }}
+          >
+            {currentPrice ? currentPrice.toLocaleString() : '-'}
+          </div>
+
+          {bids.map((bid, i) => (
+            <div
+              key={`bid-${i}`}
+              style={rowStyle}
+              onClick={() => onPriceSelect?.(bid.price)}
+              onMouseEnter={e => e.currentTarget.style.background = 'rgba(59,130,246,0.07)'}
+              onMouseLeave={e => e.currentTarget.style.background = 'transparent'}
+            >
+              <span style={{ fontSize: 13, fontWeight: 500, color: '#3b82f6', textAlign: 'right' }}>
+                {bid.price.toLocaleString()}
+              </span>
+
+              <div style={{ position: 'relative', height: 13, background: 'rgba(59,130,246,0.08)', borderRadius: 2 }}>
+                <div
+                  style={{
+                    position: 'absolute',
+                    left: 0,
+                    top: 0,
+                    height: '100%',
+                    width: `${Math.round((bid.volume / maxVol) * 100)}%`,
+                    background: 'rgba(59,130,246,0.32)',
+                    borderRadius: 2,
+                  }}
+                />
+              </div>
+
+              <span style={{ fontSize: 11, color: 'var(--color-text-secondary)', textAlign: 'right', paddingRight: 12 }}>
+                {formatVolume(bid.volume)}
+              </span>
+            </div>
+          ))}
+
+          {lower > 0 && (
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: '70px 1fr',
+                alignItems: 'center',
+                gap: 4,
+                padding: '5px 0',
+                marginTop: 2,
+                background: 'rgba(59,130,246,0.12)',
+                borderRadius: 4,
+              }}
+            >
+              <span style={{ fontSize: 13, fontWeight: 700, color: '#3b82f6', textAlign: 'right' }}>
+                {lower.toLocaleString()}
+              </span>
+              <span style={{ fontSize: 10, color: '#3b82f6', paddingLeft: 6, fontWeight: 700 }}>하한가</span>
+            </div>
+          )}
+        </div>
+
+        {asks.length > 0 && bids.length > 0 && (
+          <div style={{ marginTop: 18 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, marginBottom: 3 }}>
+              <span style={{ color: '#ef4444', fontWeight: 600 }}>매도 {askPct}%</span>
+              <span style={{ color: '#3b82f6', fontWeight: 600 }}>매수 {bidPct}%</span>
+            </div>
+
+            <div style={{ display: 'flex', height: 6, borderRadius: 3, overflow: 'hidden',marginBottom: 10 }}>
+              <div style={{ width: `${askPct}%`, background: '#ef4444', opacity: 0.7 }} />
+              <div style={{ width: `${bidPct}%`, background: '#3b82f6', opacity: 0.7 }} />
+            </div>
           </div>
         )}
-      </div>
 
-      <div style={{ flexShrink: 0, fontSize: 10, color: 'var(--color-text-secondary)', textAlign: 'center', marginTop: 4 }}>
-        클릭하면 주문가에 자동 입력됩니다
+        <div
+          style={{
+            fontSize: 13,
+            color: 'var(--color-text-secondary)',
+            textAlign: 'center',
+            paddingTop: 8,
+          }}
+        >
+          클릭하면 주문가에 자동 입력됩니다
+        </div>
       </div>
     </div>
   )
